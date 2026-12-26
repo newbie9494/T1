@@ -3553,6 +3553,8 @@ refreshTeamCounters()
 --// =====================================================
 --// MODAL POPUPS (Selection Picker & Egg Position Layout)
 --// =====================================================
+local openSelectionModal, openPosModal
+do local _ = (function()
 local ModalOverlay = create("TextButton", {
     Name = "ModalOverlay",
     Size = UDim2.fromScale(1, 1),
@@ -3644,7 +3646,7 @@ ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
     end
 end)
 
-local function openSelectionModal(title, getItemsFn, onSelectFn)
+local function openSelectionModalImpl(title, getItemsFn, onSelectFn)
     ModalTitle.Text = title
     ModalSearch.Text = ""
 
@@ -3686,8 +3688,11 @@ local function openSelectionModal(title, getItemsFn, onSelectFn)
     renderItems()
     ModalOverlay.Visible = true
 end
+openSelectionModal = openSelectionModalImpl
+end)() end
 
 --// Egg Position & Layout Modal
+do local _ = (function()
 local PosOverlay = create("TextButton", {
     Name = "PosOverlay",
     Size = UDim2.fromScale(1, 1),
@@ -3740,7 +3745,6 @@ PosCloseBtn.MouseButton1Click:Connect(function()
     PosOverlay.Visible = false
 end)
 
-local openPosModal
 do
     local layout = State.Config.EggLayout
 
@@ -3880,6 +3884,7 @@ do
         end
     end
 end
+end)() end
 
 --// =====================================================
 --// SUB-TAB: CONFIG (Matches Reference Photos + Egg Pos + Batch + ESP)
@@ -3891,7 +3896,7 @@ local function syncEspVisuals()
     end
 end
 
-do
+do local _ = (function()
     local configFrame = SubTabFrames["Config"]
 
     local topBar = create("Frame", {
@@ -4439,12 +4444,12 @@ do
     refreshAllTeamLists["Config"] = populateRulesList
     ruleSearchBox:GetPropertyChangedSignal("Text"):Connect(populateRulesList)
     populateRulesList()
-end
+end)() end
 
 --// =====================================================
 --// SUB-TAB: SETTINGS (⚙)
 --// =====================================================
-do
+do local _ = (function()
     local sFrame = SubTabFrames["Settings"]
     local card = create("Frame", {
         Size = UDim2.new(1, 0, 0, 260),
@@ -4603,12 +4608,12 @@ do
         TextXAlignment = Enum.TextXAlignment.Left,
         Parent = card,
     })
-end
+end)() end
 
 --// =====================================================
 --// PAGE 2: LEVELING (Leveling, Mutation, Elephant, Auto PickUp, Auto Cleansing)
 --// =====================================================
-do
+do local _ = (function()
     local lvlPage = SidebarPages["LEVELING"]
     local Lcfg = State.Config.Leveling
     local Lrt = State.Leveling
@@ -6603,12 +6608,12 @@ do
         end
     end
     switchLvlTab(Lrt.CurrentSubTab or "LEVELING TEAM")
-end
+end)() end
 
 --// =====================================================
 --// PAGE 3: MISC (Pill Sub-Tabs: Auto Trade, Pick Pet, Server, Webhook)
 --// =====================================================
-do
+do local _ = (function()
     local miscPage = SidebarPages["MISC"]
     local Tcfg = State.Config.Trade
     local Trt = State.Trade
@@ -8393,7 +8398,7 @@ do
         end
         ScreenGui:Destroy()
     end)
-end
+end)() end
 
 --// Live Status & Egg ESP Ticker
 task.spawn(function()
