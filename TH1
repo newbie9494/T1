@@ -4597,7 +4597,7 @@ do local _ = (function()
             Position = UDim2.new(xScale, xOff, 0, y),
             BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput,
             Font = Enum.Font.GothamBold,
-            Text = (State.Config[key] and "[x] " or "[ ] ") .. label,
+            Text = label,
             TextSize = 10,
             TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary,
             Parent = card,
@@ -4605,7 +4605,7 @@ do local _ = (function()
         addCorner(btn, 6)
         local function refresh()
             btn.BackgroundColor3 = State.Config[key] and THEME.Accent or THEME.BgInput
-            btn.Text = (State.Config[key] and "[x] " or "[ ] ") .. label
+            btn.Text = label
             btn.TextColor3 = State.Config[key] and THEME.TextDark or THEME.TextSecondary
         end
         if key == "EspEnabled" then
@@ -6467,7 +6467,7 @@ do local _ = (function()
                     local b = create("TextButton", {
                         BackgroundColor3 = sel and accentColor or THEME.BgCard,
                         Font = Enum.Font.GothamBold,
-                        Text = (sel and "[x] " or "") .. mName,
+                        Text = mName,
                         TextSize = 9,
                         TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
                         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -6827,7 +6827,7 @@ do local _ = (function()
         Position = UDim2.new(0.5, 2, 0, 34),
         BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = (State.Config.AutoRejoin and "[x] " or "[ ] ") .. "Auto-Rejoin Kick/DC",
+        Text = "Auto-Rejoin Kick/DC",
         TextSize = 10,
         TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary,
         Parent = rejoinCard,
@@ -6838,7 +6838,7 @@ do local _ = (function()
         saveConfig()
         autoRejoinBtn.BackgroundColor3 = State.Config.AutoRejoin and THEME.Accent or THEME.BgInput
         autoRejoinBtn.TextColor3 = State.Config.AutoRejoin and THEME.TextDark or THEME.TextSecondary
-        autoRejoinBtn.Text = (State.Config.AutoRejoin and "[x] " or "[ ] ") .. "Auto-Rejoin Kick/DC"
+        autoRejoinBtn.Text = "Auto-Rejoin Kick/DC"
     end)
 
     local antiAfkEnabled = true
@@ -6847,7 +6847,7 @@ do local _ = (function()
         Position = UDim2.fromOffset(10, 70),
         BackgroundColor3 = THEME.Accent,
         Font = Enum.Font.GothamBold,
-        Text = "[x] Anti-AFK (Active)",
+        Text = "Anti-AFK (Active)",
         TextSize = 11,
         TextColor3 = THEME.TextDark,
         Parent = rejoinCard,
@@ -6857,7 +6857,7 @@ do local _ = (function()
         antiAfkEnabled = not antiAfkEnabled
         afkBtn.BackgroundColor3 = antiAfkEnabled and THEME.Accent or THEME.BgInput
         afkBtn.TextColor3 = antiAfkEnabled and THEME.TextDark or THEME.TextSecondary
-        afkBtn.Text = antiAfkEnabled and "[x] Anti-AFK (Active)" or "[ ] Anti-AFK (Off)"
+        afkBtn.Text = antiAfkEnabled and "Anti-AFK (Active)" or "Anti-AFK (Off)"
     end)
 
     LocalPlayer.Idled:Connect(function()
@@ -6933,7 +6933,7 @@ do local _ = (function()
         Position = UDim2.fromOffset(10, 64),
         BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput,
         Font = Enum.Font.GothamBold,
-        Text = State.Config.WebhookEnabled and "[x] Webhook: ON" or "[ ] Webhook: OFF",
+        Text = State.Config.WebhookEnabled and "Webhook: ON" or "Webhook: OFF",
         TextSize = 10,
         TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary,
         Parent = whCard,
@@ -6945,7 +6945,7 @@ do local _ = (function()
         saveConfig()
         whToggleBtn.BackgroundColor3 = State.Config.WebhookEnabled and THEME.Accent or THEME.BgInput
         whToggleBtn.TextColor3 = State.Config.WebhookEnabled and THEME.TextDark or THEME.TextSecondary
-        whToggleBtn.Text = State.Config.WebhookEnabled and "[x] Webhook: ON" or "[ ] Webhook: OFF"
+        whToggleBtn.Text = State.Config.WebhookEnabled and "Webhook: ON" or "Webhook: OFF"
     end)
 
     local whTestBtn = create("TextButton", {
