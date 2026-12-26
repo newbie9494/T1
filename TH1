@@ -310,14 +310,8 @@ local State = {
         -- AUTO TRADE Config (MISC sidebar)
         Trade = {
             TargetPlayerName = "",
-            SelectedPetTypes = {}, -- [petType] = true
-            MinKG = "",
-            MaxKG = "",
-            MinBaseKG = "",
-            MaxBaseKG = "",
-            MinAge = "",
-            MaxAge = "",
-            SelectedMutations = {}, -- [mutationName] = true (empty = all mutations)
+            SelectedPetTypes = {}, -- legacy (auto-migrated into Rules)
+            Rules = {}, -- [petType] = { KGMin = "0", KGMax = "9999", AgeMin = "1", AgeMax = "999", Mutations = {} }
             AutoUnfavorite = false,
             AutoAcceptEnabled = false,
             BatchLimit = 12,
@@ -326,6 +320,7 @@ local State = {
     Trade = {
         Running = false,
         Status = "IDLE",
+        CurrentSubTab = "Auto Trade",
         ActiveTradeId = nil,
         Conns = {},
         StatusLabel = nil,
@@ -453,10 +448,31 @@ local function loadConfig()
                         elseif k == "Trade" and type(v) == "table" then
                             local dst = State.Config.Trade
                             if type(v.TargetPlayerName) == "string" then dst.TargetPlayerName = v.TargetPlayerName end
-                            if type(v.SelectedPetTypes) == "table" then dst.SelectedPetTypes = v.SelectedPetTypes end
-                            if type(v.SelectedMutations) == "table" then dst.SelectedMutations = v.SelectedMutations end
-                            for _, sKey in ipairs({ "MinKG", "MaxKG", "MinBaseKG", "MaxBaseKG", "MinAge", "MaxAge" }) do
-                                if v[sKey] ~= nil then dst[sKey] = tostring(v[sKey]) end
+                            if type(v.Rules) == "table" then
+                                for pName, r in pairs(v.Rules) do
+                                    if type(pName) == "string" and type(r) == "table" then
+                                        dst.Rules[pName] = {
+                                            KGMin = tostring(r.KGMin or "0"),
+                                            KGMax = tostring(r.KGMax or "9999"),
+                                            AgeMin = tostring(r.AgeMin or "1"),
+                                            AgeMax = tostring(r.AgeMax or "999"),
+                                            Mutations = (type(r.Mutations) == "table") and r.Mutations or {},
+                                        }
+                                    end
+                                end
+                            elseif type(v.SelectedPetTypes) == "table" then
+                                -- Migrate legacy SelectedPetTypes into per-pet Rules
+                                for pName, flag in pairs(v.SelectedPetTypes) do
+                                    if flag == true and type(pName) == "string" then
+                                        dst.Rules[pName] = {
+                                            KGMin = (v.MinKG ~= nil and tostring(v.MinKG) ~= "") and tostring(v.MinKG) or "0",
+                                            KGMax = (v.MaxKG ~= nil and tostring(v.MaxKG) ~= "") and tostring(v.MaxKG) or "9999",
+                                            AgeMin = (v.MinAge ~= nil and tostring(v.MinAge) ~= "") and tostring(v.MinAge) or "1",
+                                            AgeMax = (v.MaxAge ~= nil and tostring(v.MaxAge) ~= "") and tostring(v.MaxAge) or "999",
+                                            Mutations = (type(v.SelectedMutations) == "table") and v.SelectedMutations or {},
+                                        }
+                                    end
+                                end
                             end
                             if type(v.AutoUnfavorite) == "boolean" then dst.AutoUnfavorite = v.AutoUnfavorite end
                             if type(v.AutoAcceptEnabled) == "boolean" then dst.AutoAcceptEnabled = v.AutoAcceptEnabled end
@@ -6590,29 +6606,103 @@ do
 end
 
 --// =====================================================
---// PAGE 3: MISC (Rejoin Server, Discord Webhook, Anti-AFK)
+--// PAGE 3: MISC (Pill Sub-Tabs: Auto Trade, Pick Pet, Server, Webhook)
 --// =====================================================
 do
     local miscPage = SidebarPages["MISC"]
-    local miscScroll = create("ScrollingFrame", {
-        Size = UDim2.new(1, -16, 1, -16),
+    local Tcfg = State.Config.Trade
+    local Trt = State.Trade
+
+    local miscSubTabs = { "Auto Trade", "Pick Pet", "Server", "Webhook" }
+    local miscSubButtons = {}
+    local miscSubFrames = {}
+    local miscRenderers = {}
+
+    local miscTabBar = create("Frame", {
+        Size = UDim2.new(1, -16, 0, 34),
         Position = UDim2.fromOffset(8, 8),
+        BackgroundTransparency = 1,
+        Parent = miscPage,
+    })
+    create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = miscTabBar,
+    })
+
+    local miscSubArea = create("Frame", {
+        Size = UDim2.new(1, -16, 1, -48),
+        Position = UDim2.fromOffset(8, 46),
+        BackgroundTransparency = 1,
+        Parent = miscPage,
+    })
+
+    local function switchMiscTab(name)
+        Trt.CurrentSubTab = name
+        for tName, objs in pairs(miscSubButtons) do
+            local active = (tName == name)
+            objs.Btn.TextColor3 = active and THEME.Accent or THEME.TextSecondary
+            objs.Stroke.Color = active and THEME.Accent or THEME.Border
+            objs.Stroke.Thickness = active and 1.5 or 1
+            miscSubFrames[tName].Visible = active
+        end
+        if miscRenderers[name] then
+            miscRenderers[name]()
+        end
+    end
+
+    for idx, tName in ipairs(miscSubTabs) do
+        local btn = create("TextButton", {
+            Size = UDim2.new(0.25, -5, 0, 28),
+            BackgroundColor3 = THEME.BgCard,
+            Font = Enum.Font.GothamBold,
+            Text = tName,
+            TextSize = 11,
+            TextColor3 = THEME.TextSecondary,
+            LayoutOrder = idx,
+            Parent = miscTabBar,
+        })
+        addCorner(btn, 14)
+        local st = addStroke(btn, THEME.Border, 1)
+        miscSubButtons[tName] = { Btn = btn, Stroke = st }
+
+        local frame = create("Frame", {
+            Name = "Misc_" .. tName .. "_SubPage",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Visible = false,
+            Parent = miscSubArea,
+        })
+        miscSubFrames[tName] = frame
+
+        btn.MouseButton1Click:Connect(function()
+            switchMiscTab(tName)
+        end)
+    end
+
+    --// -------------------------------------------------
+    --// MISC SUB-TAB 3: SERVER (Rejoin, Anti-AFK, Quick Actions)
+    --// -------------------------------------------------
+    local serverScroll = create("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ScrollBarThickness = 4,
         ScrollBarImageColor3 = THEME.Accent,
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         CanvasSize = UDim2.fromScale(0, 0),
-        Parent = miscPage,
+        Parent = miscSubFrames["Server"],
     })
-    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = miscScroll })
+    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = serverScroll })
 
     -- Card 1: Server & Rejoin
     local rejoinCard = create("Frame", {
         Size = UDim2.new(1, -6, 0, 108),
         BackgroundColor3 = THEME.BgCard,
         LayoutOrder = 1,
-        Parent = miscScroll,
+        Parent = serverScroll,
     })
     addCorner(rejoinCard, 8)
     addStroke(rejoinCard, THEME.Border, 1)
@@ -6695,12 +6785,27 @@ do
         end
     end)
 
+    --// -------------------------------------------------
+    --// MISC SUB-TAB 4: WEBHOOK (Discord Cycle Summary)
+    --// -------------------------------------------------
+    local webhookScroll = create("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = THEME.Accent,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.fromScale(0, 0),
+        Parent = miscSubFrames["Webhook"],
+    })
+    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = webhookScroll })
+
     -- Card 2: Discord Webhook (Cycle Summary)
     local whCard = create("Frame", {
         Size = UDim2.new(1, -6, 0, 128),
         BackgroundColor3 = THEME.BgCard,
-        LayoutOrder = 2,
-        Parent = miscScroll,
+        LayoutOrder = 1,
+        Parent = webhookScroll,
     })
     addCorner(whCard, 8)
     addStroke(whCard, THEME.Border, 1)
@@ -6799,11 +6904,10 @@ do
         Parent = whCard,
     })
 
-    -- Card 3: Auto Trade & Auto Accept Trade/Gift
+    --// -------------------------------------------------
+    --// MISC SUB-TABS 1 & 2: AUTO TRADE & PICK PET
+    --// -------------------------------------------------
     do
-        local Tcfg = State.Config.Trade
-        local Trt = State.Trade
-
         local function getTradeRemote(name)
             local folder = TradeEventsFolder or GameEvents:FindFirstChild("TradeEvents")
             if folder then
@@ -6886,47 +6990,57 @@ do
             return false
         end
 
-        local function getMatchingTradePets()
-            local hasSpeciesFilter = hasAnyKeyTrue(Tcfg.SelectedPetTypes)
-            if not hasSpeciesFilter then
+        local function getMatchingTradePets(onlyPetType)
+            local rules = Tcfg.Rules
+            if type(rules) ~= "table" or next(rules) == nil then
                 return {}, 0
             end
-            local minKG = parseOptNum(Tcfg.MinKG)
-            local maxKG = parseOptNum(Tcfg.MaxKG)
-            local minBase = parseOptNum(Tcfg.MinBaseKG)
-            local maxBase = parseOptNum(Tcfg.MaxBaseKG)
-            local minAge = parseOptNum(Tcfg.MinAge)
-            local maxAge = parseOptNum(Tcfg.MaxAge)
-            local hasMutFilter = hasAnyKeyTrue(Tcfg.SelectedMutations)
-
             local matched = {}
             local favCount = 0
             for _, p in ipairs(getAllOwnedPets()) do
-                local okMatch = (Tcfg.SelectedPetTypes[p.PetType] == true)
-                if okMatch and minKG ~= nil and p.Weight < minKG then okMatch = false end
-                if okMatch and maxKG ~= nil and p.Weight > maxKG then okMatch = false end
-                if okMatch and minBase ~= nil and p.BaseWeight < minBase then okMatch = false end
-                if okMatch and maxBase ~= nil and p.BaseWeight > maxBase then okMatch = false end
-                if okMatch and minAge ~= nil and p.Age < minAge then okMatch = false end
-                if okMatch and maxAge ~= nil and p.Age > maxAge then okMatch = false end
-                if okMatch and hasMutFilter then
-                    local m = p.Mutation or "Normal"
-                    if Tcfg.SelectedMutations[m] ~= true then
-                        okMatch = false
-                    end
-                end
-                if okMatch then
-                    if p.IsFavorite then
-                        favCount += 1
-                        if Tcfg.AutoUnfavorite then
-                            table.insert(matched, p)
+                if onlyPetType == nil or p.PetType == onlyPetType then
+                    local rule = rules[p.PetType]
+                    if type(rule) == "table" then
+                        local okMatch = true
+                        local minKG = parseOptNum(rule.KGMin)
+                        local maxKG = parseOptNum(rule.KGMax)
+                        local minAge = parseOptNum(rule.AgeMin)
+                        local maxAge = parseOptNum(rule.AgeMax)
+                        if minKG ~= nil and p.Weight < minKG then okMatch = false end
+                        if okMatch and maxKG ~= nil and p.Weight > maxKG then okMatch = false end
+                        if okMatch and minAge ~= nil and p.Age < minAge then okMatch = false end
+                        if okMatch and maxAge ~= nil and p.Age > maxAge then okMatch = false end
+                        if okMatch and hasAnyKeyTrue(rule.Mutations) then
+                            local m = p.Mutation or "Normal"
+                            if rule.Mutations[m] ~= true then
+                                okMatch = false
+                            end
                         end
-                    else
-                        table.insert(matched, p)
+                        if okMatch then
+                            if p.IsFavorite then
+                                favCount += 1
+                                if Tcfg.AutoUnfavorite then
+                                    table.insert(matched, p)
+                                end
+                            else
+                                table.insert(matched, p)
+                            end
+                        end
                     end
                 end
             end
             return matched, favCount
+        end
+
+        local function getRuleKeysSorted()
+            local keys = {}
+            for k, v in pairs(Tcfg.Rules or {}) do
+                if type(k) == "string" and type(v) == "table" then
+                    table.insert(keys, k)
+                end
+            end
+            table.sort(keys)
+            return keys
         end
 
         local function getAllSpeciesCounts()
@@ -6949,8 +7063,8 @@ do
                 end
             end
             table.sort(list, function(a, b)
-                local sa = Tcfg.SelectedPetTypes[a] == true
-                local sb = Tcfg.SelectedPetTypes[b] == true
+                local sa = type(Tcfg.Rules[a]) == "table"
+                local sb = type(Tcfg.Rules[b]) == "table"
                 if sa ~= sb then return sa end
                 local ca = counts[a] or 0
                 local cb = counts[b] or 0
@@ -7146,8 +7260,8 @@ do
                 setTradeStatus("Pilih player target yang sedang di server!")
                 return
             end
-            if not hasAnyKeyTrue(Tcfg.SelectedPetTypes) then
-                setTradeStatus("Pilih minimal 1 jenis pet terlebih dahulu!")
+            if next(Tcfg.Rules or {}) == nil then
+                setTradeStatus("Pilih minimal 1 jenis pet di tab Pick Pet!")
                 return
             end
             bindTradeListeners()
@@ -7344,250 +7458,315 @@ do
             end)
         end
 
-        --// Build Auto Trade Card UI inside MISC
-        local tradeCard = create("Frame", {
-            Size = UDim2.new(1, -6, 0, 562),
-            BackgroundColor3 = THEME.BgCard,
-            LayoutOrder = 3,
-            Parent = miscScroll,
-        })
-        addCorner(tradeCard, 8)
-        addStroke(tradeCard, THEME.Border, 1)
+        --// Build MISC Sub-Tab 1: AUTO TRADE (Target Cards matching screenshot!)
+        local autoTradePage = miscSubFrames["Auto Trade"]
+        local pickPetPage = miscSubFrames["Pick Pet"]
 
-        create("TextLabel", {
-            Size = UDim2.new(1, -180, 0, 22),
-            Position = UDim2.fromOffset(10, 6),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.GothamBold,
-            Text = "Auto Trade & Gift (Max 12 Pet / Trade)",
-            TextSize = 12,
-            TextColor3 = THEME.Accent,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
+        -- Compact Player + Toggles Header Card
+        local topCtrl = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 62),
+            BackgroundColor3 = THEME.BgCard,
+            Parent = autoTradePage,
         })
+        addCorner(topCtrl, 8)
+        addStroke(topCtrl, THEME.Border, 1)
+
+        local targetPlrBtn = create("TextButton", {
+            Size = UDim2.new(1, -138, 0, 24),
+            Position = UDim2.fromOffset(8, 6),
+            BackgroundColor3 = THEME.BgInput,
+            Font = Enum.Font.GothamBold,
+            Text = "  Target: (pilih player)  v",
+            TextSize = 10,
+            TextColor3 = THEME.AccentBright,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = topCtrl,
+        })
+        addCorner(targetPlrBtn, 6)
+        addStroke(targetPlrBtn, THEME.Border, 1)
 
         local ticketLbl = create("TextLabel", {
-            Size = UDim2.fromOffset(160, 18),
-            Position = UDim2.new(1, -170, 0, 8),
-            BackgroundTransparency = 1,
+            Size = UDim2.fromOffset(118, 24),
+            Position = UDim2.new(1, -126, 0, 6),
+            BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = "Ticket: cek...",
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
-            TextXAlignment = Enum.TextXAlignment.Right,
-            Parent = tradeCard,
+            Parent = topCtrl,
         })
+        addCorner(ticketLbl, 6)
+        addStroke(ticketLbl, THEME.Border, 1)
 
-        -- Row 1: Action toggles (Auto Unfavorite | Auto Accept Trade & Gift)
         local unfavBtn = create("TextButton", {
-            Size = UDim2.new(0.48, -8, 0, 26),
-            Position = UDim2.fromOffset(10, 32),
+            Size = UDim2.new(0.46, -6, 0, 22),
+            Position = UDim2.fromOffset(8, 34),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = "Auto Unfavorite: OFF",
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
-            Parent = tradeCard,
+            Parent = topCtrl,
         })
         addCorner(unfavBtn, 6)
         addStroke(unfavBtn, THEME.Border, 1)
 
         local acceptBtn = create("TextButton", {
-            Size = UDim2.new(0.52, -14, 0, 26),
-            Position = UDim2.new(0.48, 6, 0, 32),
+            Size = UDim2.new(0.54, -14, 0, 22),
+            Position = UDim2.new(0.46, 6, 0, 34),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.GothamBold,
             Text = "Auto Accept Trade & Gift: OFF",
             TextSize = 10,
             TextColor3 = THEME.TextSecondary,
-            Parent = tradeCard,
+            Parent = topCtrl,
         })
         addCorner(acceptBtn, 6)
         addStroke(acceptBtn, THEME.Border, 1)
 
-        -- Row 2: Player Target Selector
-        create("TextLabel", {
-            Size = UDim2.new(1, -90, 0, 16),
-            Position = UDim2.fromOffset(10, 64),
+        -- List Header Row
+        local listHeader = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 22),
+            Position = UDim2.fromOffset(0, 68),
+            BackgroundTransparency = 1,
+            Parent = autoTradePage,
+        })
+        local matchPreviewLbl = create("TextLabel", {
+            Size = UDim2.new(1, -158, 1, 0),
             BackgroundTransparency = 1,
             Font = Enum.Font.GothamBold,
-            Text = "Player Target (server yang sama):",
+            Text = "Target Pet: 0 (0 batch @12)",
             TextSize = 10,
-            TextColor3 = THEME.TextSecondary,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
-        })
-        local plrRefreshBtn = create("TextButton", {
-            Size = UDim2.fromOffset(64, 18),
-            Position = UDim2.new(1, -74, 0, 63),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = "Refresh",
-            TextSize = 9,
             TextColor3 = THEME.Accent,
-            Parent = tradeCard,
-        })
-        addCorner(plrRefreshBtn, 5)
-        addStroke(plrRefreshBtn, THEME.Border, 1)
-
-        local plrScroll = create("ScrollingFrame", {
-            Size = UDim2.new(1, -20, 0, 60),
-            Position = UDim2.fromOffset(10, 84),
-            BackgroundColor3 = THEME.BgInput,
-            BorderSizePixel = 0,
-            ScrollBarThickness = 3,
-            ScrollBarImageColor3 = THEME.Accent,
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            CanvasSize = UDim2.fromScale(0, 0),
-            Parent = tradeCard,
-        })
-        addCorner(plrScroll, 6)
-        addStroke(plrScroll, THEME.Border, 1)
-        create("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = plrScroll })
-
-        local function renderPlayers()
-            for _, c in ipairs(plrScroll:GetChildren()) do
-                if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
-            end
-            local others = {}
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer then table.insert(others, plr) end
-            end
-            table.sort(others, function(a, b) return a.Name < b.Name end)
-            if #others == 0 then
-                create("TextLabel", {
-                    Size = UDim2.new(1, -6, 0, 24),
-                    BackgroundTransparency = 1,
-                    Font = Enum.Font.Gotham,
-                    Text = "Tidak ada player lain di server ini.",
-                    TextSize = 10,
-                    TextColor3 = THEME.TextMuted,
-                    Parent = plrScroll,
-                })
-                return
-            end
-            for idx, plr in ipairs(others) do
-                local sel = (string.lower(Tcfg.TargetPlayerName or "") == string.lower(plr.Name))
-                local row = create("TextButton", {
-                    Size = UDim2.new(1, -6, 0, 22),
-                    BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
-                    Font = Enum.Font.GothamBold,
-                    Text = "  @" .. plr.Name .. " (" .. plr.DisplayName .. ")",
-                    TextSize = 10,
-                    TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    LayoutOrder = idx,
-                    Parent = plrScroll,
-                })
-                addCorner(row, 5)
-                if not sel then addStroke(row, THEME.Border, 1) end
-                row.MouseButton1Click:Connect(function()
-                    if sel then
-                        Tcfg.TargetPlayerName = ""
-                    else
-                        Tcfg.TargetPlayerName = plr.Name
-                    end
-                    saveConfig()
-                    renderPlayers()
-                end)
-            end
-        end
-        plrRefreshBtn.MouseButton1Click:Connect(renderPlayers)
-
-        -- Row 3: Species / Pet Type Selector
-        create("TextLabel", {
-            Size = UDim2.new(1, -140, 0, 16),
-            Position = UDim2.fromOffset(10, 150),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.GothamBold,
-            Text = "Jenis Pet Target (klik untuk pilih):",
-            TextSize = 10,
-            TextColor3 = THEME.TextSecondary,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = listHeader,
         })
-        local spRefreshBtn = create("TextButton", {
-            Size = UDim2.fromOffset(58, 18),
-            Position = UDim2.new(1, -126, 0, 149),
-            BackgroundColor3 = THEME.BgInput,
+        local goPickBtn = create("TextButton", {
+            Size = UDim2.fromOffset(86, 20),
+            Position = UDim2.new(1, -148, 0, 1),
+            BackgroundColor3 = THEME.Accent,
             Font = Enum.Font.GothamBold,
-            Text = "Refresh",
-            TextSize = 9,
-            TextColor3 = THEME.TextPrimary,
-            Parent = tradeCard,
+            Text = "+ Pilih Pet",
+            TextSize = 10,
+            TextColor3 = THEME.TextDark,
+            Parent = listHeader,
         })
-        addCorner(spRefreshBtn, 5)
-        addStroke(spRefreshBtn, THEME.Border, 1)
-
-        local spClearBtn = create("TextButton", {
-            Size = UDim2.fromOffset(52, 18),
-            Position = UDim2.new(1, -62, 0, 149),
-            BackgroundColor3 = THEME.BgInput,
+        addCorner(goPickBtn, 6)
+        local clearRulesBtn = create("TextButton", {
+            Size = UDim2.fromOffset(56, 20),
+            Position = UDim2.new(1, -56, 0, 1),
+            BackgroundColor3 = THEME.BgCard,
             Font = Enum.Font.GothamBold,
             Text = "Clear",
-            TextSize = 9,
-            TextColor3 = THEME.Red,
-            Parent = tradeCard,
-        })
-        addCorner(spClearBtn, 5)
-        addStroke(spClearBtn, THEME.Border, 1)
-
-        local spSearch = create("TextBox", {
-            Size = UDim2.new(1, -20, 0, 22),
-            Position = UDim2.fromOffset(10, 170),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.Gotham,
-            PlaceholderText = "Cari jenis pet...",
-            PlaceholderColor3 = THEME.TextMuted,
-            Text = "",
             TextSize = 10,
-            TextColor3 = THEME.TextPrimary,
-            ClearTextOnFocus = false,
-            Parent = tradeCard,
+            TextColor3 = THEME.Red,
+            Parent = listHeader,
         })
-        addCorner(spSearch, 5)
-        addStroke(spSearch, THEME.Border, 1)
+        addCorner(clearRulesBtn, 6)
+        addStroke(clearRulesBtn, THEME.Border, 1)
 
-        local spScroll = create("ScrollingFrame", {
-            Size = UDim2.new(1, -20, 0, 96),
-            Position = UDim2.fromOffset(10, 196),
-            BackgroundColor3 = THEME.BgInput,
+        -- Scrollable Target Cards (Exact Screenshot Style: Species Title + 4 Rounded Boxes KG MIN / KG MAX / AGE MIN / AGE MAX + Gold Border)
+        local rulesScroll = create("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 1, -138),
+            Position = UDim2.fromOffset(0, 94),
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            ScrollBarThickness = 3,
+            ScrollBarThickness = 4,
             ScrollBarImageColor3 = THEME.Accent,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.fromScale(0, 0),
-            Parent = tradeCard,
+            Parent = autoTradePage,
         })
-        addCorner(spScroll, 6)
-        addStroke(spScroll, THEME.Border, 1)
-        create("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = spScroll })
+        create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = rulesScroll })
 
-        -- Row 4: Range Criteria (blank = ALL match!)
-        create("TextLabel", {
-            Size = UDim2.new(1, -20, 0, 14),
-            Position = UDim2.fromOffset(10, 298),
+        -- Bottom Persistent Pill Action Bar (Matching AUTO HATCH & LEVELING)
+        local tradeBotBar = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 38),
+            Position = UDim2.new(0, 0, 1, -38),
             BackgroundTransparency = 1,
+            Parent = autoTradePage,
+        })
+        local tradeStartBtn = create("TextButton", {
+            Size = UDim2.fromOffset(108, 32),
+            Position = UDim2.fromOffset(0, 3),
+            BackgroundColor3 = THEME.BgDimBtn,
+            Font = Enum.Font.GothamBlack,
+            Text = "START",
+            TextSize = 12,
+            TextColor3 = THEME.TextMuted,
+            Parent = tradeBotBar,
+        })
+        addCorner(tradeStartBtn, 16)
+        local tradeStartStroke = addStroke(tradeStartBtn, THEME.Border, 1)
+
+        local tradeStopBtn = create("TextButton", {
+            Size = UDim2.fromOffset(92, 32),
+            Position = UDim2.fromOffset(116, 3),
+            BackgroundColor3 = THEME.BgDimBtn,
             Font = Enum.Font.GothamBold,
-            Text = "Kriteria (kosongkan = semua pet sejenis masuk target):",
-            TextSize = 9,
+            Text = "STOP",
+            TextSize = 12,
             TextColor3 = THEME.TextSecondary,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
+            Parent = tradeBotBar,
+        })
+        addCorner(tradeStopBtn, 16)
+        local tradeStopStroke = addStroke(tradeStopBtn, THEME.Border, 1)
+
+        Trt.StatusLabel = create("TextLabel", {
+            Size = UDim2.new(1, -218, 1, 0),
+            Position = UDim2.fromOffset(218, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            Text = "TRADE: IDLE",
+            TextSize = 10,
+            TextColor3 = THEME.TextSecondary,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = tradeBotBar,
         })
 
-        local matchPreviewLbl = create("TextLabel", {
-            Size = UDim2.new(1, -20, 0, 16),
-            Position = UDim2.fromOffset(10, 494),
+        --// Clean Reusable Overlay Picker (Player selector & Per-pet Mutation selector)
+        local modalOverlay = create("Frame", {
+            Name = "MiscModalOverlay",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.45,
+            Visible = false,
+            ZIndex = 20,
+            Parent = miscPage,
+        })
+        local modalBox = create("Frame", {
+            Size = UDim2.new(0.86, 0, 0.82, 0),
+            Position = UDim2.fromScale(0.07, 0.09),
+            BackgroundColor3 = THEME.BgMain,
+            ZIndex = 21,
+            Parent = modalOverlay,
+        })
+        addCorner(modalBox, 10)
+        addStroke(modalBox, THEME.Accent, 1.5)
+
+        local modalTitle = create("TextLabel", {
+            Size = UDim2.new(1, -48, 0, 28),
+            Position = UDim2.fromOffset(12, 6),
             BackgroundTransparency = 1,
             Font = Enum.Font.GothamBold,
-            Text = "Cocok: 0 pet | 0 batch (@12)",
-            TextSize = 10,
-            TextColor3 = THEME.AccentBright,
+            Text = "Pilih",
+            TextSize = 12,
+            TextColor3 = THEME.Accent,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
+            ZIndex = 22,
+            Parent = modalBox,
         })
+        local modalClose = create("TextButton", {
+            Size = UDim2.fromOffset(24, 24),
+            Position = UDim2.new(1, -32, 0, 8),
+            BackgroundColor3 = THEME.BgCard,
+            Font = Enum.Font.GothamBold,
+            Text = "X",
+            TextSize = 11,
+            TextColor3 = THEME.TextPrimary,
+            ZIndex = 22,
+            Parent = modalBox,
+        })
+        addCorner(modalClose, 6)
+        addStroke(modalClose, THEME.Border, 1)
+        modalClose.MouseButton1Click:Connect(function()
+            modalOverlay.Visible = false
+        end)
+
+        local modalSearch = create("TextBox", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.fromOffset(12, 38),
+            BackgroundColor3 = THEME.BgInput,
+            Font = Enum.Font.Gotham,
+            PlaceholderText = "Cari...",
+            PlaceholderColor3 = THEME.TextMuted,
+            Text = "",
+            TextSize = 11,
+            TextColor3 = THEME.TextPrimary,
+            ClearTextOnFocus = false,
+            ZIndex = 22,
+            Parent = modalBox,
+        })
+        addCorner(modalSearch, 6)
+        addStroke(modalSearch, THEME.Border, 1)
+
+        local modalScroll = create("ScrollingFrame", {
+            Size = UDim2.new(1, -24, 1, -104),
+            Position = UDim2.fromOffset(12, 68),
+            BackgroundColor3 = THEME.BgInput,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 4,
+            ScrollBarImageColor3 = THEME.Accent,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.fromScale(0, 0),
+            ZIndex = 22,
+            Parent = modalBox,
+        })
+        addCorner(modalScroll, 6)
+        addStroke(modalScroll, THEME.Border, 1)
+        create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = modalScroll })
+
+        local modalClearBtn = create("TextButton", {
+            Size = UDim2.new(0.48, -14, 0, 24),
+            Position = UDim2.new(0, 12, 1, -30),
+            BackgroundColor3 = THEME.BgCard,
+            Font = Enum.Font.GothamBold,
+            Text = "Clear / Semua",
+            TextSize = 10,
+            TextColor3 = THEME.Red,
+            ZIndex = 22,
+            Parent = modalBox,
+        })
+        addCorner(modalClearBtn, 6)
+        addStroke(modalClearBtn, THEME.Border, 1)
+
+        local modalDoneBtn = create("TextButton", {
+            Size = UDim2.new(0.48, -14, 0, 24),
+            Position = UDim2.new(0.52, 2, 1, -30),
+            BackgroundColor3 = THEME.Accent,
+            Font = Enum.Font.GothamBold,
+            Text = "Selesai",
+            TextSize = 10,
+            TextColor3 = THEME.TextDark,
+            ZIndex = 22,
+            Parent = modalBox,
+        })
+        addCorner(modalDoneBtn, 6)
+        modalDoneBtn.MouseButton1Click:Connect(function()
+            modalOverlay.Visible = false
+        end)
+
+        local activeModalRenderer = nil
+        local activeModalClear = nil
+        modalSearch:GetPropertyChangedSignal("Text"):Connect(function()
+            if modalOverlay.Visible and activeModalRenderer then
+                activeModalRenderer()
+            end
+        end)
+        modalClearBtn.MouseButton1Click:Connect(function()
+            if activeModalClear then activeModalClear() end
+        end)
+
+        local function clearModalList()
+            for _, c in ipairs(modalScroll:GetChildren()) do
+                if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+            end
+        end
+
+        local function refreshTargetPlayerText()
+            local name = tostring(Tcfg.TargetPlayerName or "")
+            if name == "" then
+                targetPlrBtn.Text = "  Target: (pilih player)  v"
+                targetPlrBtn.TextColor3 = THEME.TextSecondary
+            else
+                local online = getTargetPlayerObj() ~= nil
+                targetPlrBtn.Text = "  Target: @" .. name .. (online and "" or " (OFF)") .. "  v"
+                targetPlrBtn.TextColor3 = online and THEME.AccentBright or THEME.Red
+            end
+        end
 
         local function refreshMatchPreview()
             local matched, favCount = getMatchingTradePets()
@@ -7596,259 +7775,451 @@ do
             ticketLbl.Text = ticket and "Ticket: READY" or "Ticket: KOSONG"
             ticketLbl.TextColor3 = ticket and THEME.Green or THEME.Red
             matchPreviewLbl.Text = string.format("Cocok: %d pet (%d fav | %d batch @12)", #matched, favCount, batches)
+            refreshTargetPlayerText()
         end
 
-        local function makeTradeFilterBox(labelText, key, xScale, yPos, wScale)
-            local wrap = create("Frame", {
-                Size = UDim2.new(wScale, -10, 0, 36),
-                Position = UDim2.new(xScale, 10, 0, yPos),
-                BackgroundTransparency = 1,
-                Parent = tradeCard,
-            })
-            create("TextLabel", {
-                Size = UDim2.new(1, 0, 0, 13),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.GothamBold,
-                Text = labelText,
-                TextSize = 9,
-                TextColor3 = THEME.TextSecondary,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                Parent = wrap,
-            })
-            local box = create("TextBox", {
-                Size = UDim2.new(1, 0, 0, 22),
-                Position = UDim2.fromOffset(0, 14),
-                BackgroundColor3 = THEME.BgInput,
-                Font = Enum.Font.GothamBold,
-                PlaceholderText = "Semua",
-                PlaceholderColor3 = THEME.TextMuted,
-                Text = tostring(Tcfg[key] or ""),
-                TextSize = 10,
-                TextColor3 = THEME.TextPrimary,
-                ClearTextOnFocus = false,
-                Parent = wrap,
-            })
-            addCorner(box, 5)
-            addStroke(box, THEME.Border, 1)
-            box.FocusLost:Connect(function()
-                local raw = tostring(box.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-                if raw ~= "" then
-                    local n = parseOptNum(raw)
-                    raw = n and tostring(n) or ""
-                end
-                Tcfg[key] = raw
-                box.Text = raw
+        local function openPlayerPicker()
+            modalTitle.Text = "Pilih Player Target (Server Sama)"
+            modalSearch.PlaceholderText = "Cari username player..."
+            modalSearch.Text = ""
+            activeModalClear = function()
+                Tcfg.TargetPlayerName = ""
                 saveConfig()
+                refreshTargetPlayerText()
+                if activeModalRenderer then activeModalRenderer() end
+            end
+            activeModalRenderer = function()
+                clearModalList()
+                local q = string.lower(modalSearch.Text or "")
+                local others = {}
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= LocalPlayer then
+                        local label = plr.Name .. " " .. plr.DisplayName
+                        if q == "" or string.find(string.lower(label), q, 1, true) then
+                            table.insert(others, plr)
+                        end
+                    end
+                end
+                table.sort(others, function(a, b) return a.Name < b.Name end)
+                if #others == 0 then
+                    create("TextLabel", {
+                        Size = UDim2.new(1, -6, 0, 28),
+                        BackgroundTransparency = 1,
+                        Font = Enum.Font.Gotham,
+                        Text = "Tidak ada player lain di server ini.",
+                        TextSize = 11,
+                        TextColor3 = THEME.TextMuted,
+                        ZIndex = 23,
+                        Parent = modalScroll,
+                    })
+                    return
+                end
+                for idx, plr in ipairs(others) do
+                    local sel = (string.lower(Tcfg.TargetPlayerName or "") == string.lower(plr.Name))
+                    local row = create("TextButton", {
+                        Size = UDim2.new(1, -8, 0, 26),
+                        BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
+                        Font = Enum.Font.GothamBold,
+                        Text = "  @" .. plr.Name .. " (" .. plr.DisplayName .. ")",
+                        TextSize = 11,
+                        TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        LayoutOrder = idx,
+                        ZIndex = 23,
+                        Parent = modalScroll,
+                    })
+                    addCorner(row, 6)
+                    if not sel then addStroke(row, THEME.Border, 1) end
+                    row.MouseButton1Click:Connect(function()
+                        Tcfg.TargetPlayerName = plr.Name
+                        saveConfig()
+                        refreshTargetPlayerText()
+                        modalOverlay.Visible = false
+                    end)
+                end
+            end
+            activeModalRenderer()
+            modalOverlay.Visible = true
+        end
+        targetPlrBtn.MouseButton1Click:Connect(openPlayerPicker)
+
+        local allTradeMuts = getAllTradeMutationNames()
+        local renderRuleCards -- forward decl
+
+        local function openRuleMutationPicker(petName, rule)
+            rule.Mutations = (type(rule.Mutations) == "table") and rule.Mutations or {}
+            modalTitle.Text = "Filter Mutasi: " .. petName
+            modalSearch.PlaceholderText = "Cari mutasi (kosong = semua)..."
+            modalSearch.Text = ""
+            activeModalClear = function()
+                table.clear(rule.Mutations)
+                saveConfig()
+                if activeModalRenderer then activeModalRenderer() end
+                if renderRuleCards then renderRuleCards() end
                 refreshMatchPreview()
-            end)
+            end
+            activeModalRenderer = function()
+                clearModalList()
+                local q = string.lower(modalSearch.Text or "")
+                local sorted = {}
+                for _, m in ipairs(allTradeMuts) do
+                    if q == "" or string.find(string.lower(m), q, 1, true) then
+                        table.insert(sorted, m)
+                    end
+                end
+                table.sort(sorted, function(a, b)
+                    local sa = rule.Mutations[a] == true
+                    local sb = rule.Mutations[b] == true
+                    if sa ~= sb then return sa end
+                    return a < b
+                end)
+                for idx, m in ipairs(sorted) do
+                    local sel = (rule.Mutations[m] == true)
+                    local row = create("TextButton", {
+                        Size = UDim2.new(1, -8, 0, 24),
+                        BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
+                        Font = Enum.Font.GothamBold,
+                        Text = "  " .. m,
+                        TextSize = 10,
+                        TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        LayoutOrder = idx,
+                        ZIndex = 23,
+                        Parent = modalScroll,
+                    })
+                    addCorner(row, 6)
+                    if not sel then addStroke(row, THEME.Border, 1) end
+                    row.MouseButton1Click:Connect(function()
+                        if rule.Mutations[m] then
+                            rule.Mutations[m] = nil
+                        else
+                            rule.Mutations[m] = true
+                        end
+                        saveConfig()
+                        activeModalRenderer()
+                        if renderRuleCards then renderRuleCards() end
+                        refreshMatchPreview()
+                    end)
+                end
+            end
+            activeModalRenderer()
+            modalOverlay.Visible = true
         end
 
-        makeTradeFilterBox("MIN KG", "MinKG", 0, 314, 0.32)
-        makeTradeFilterBox("MAX KG", "MaxKG", 0.32, 314, 0.32)
-        makeTradeFilterBox("MIN AGE", "MinAge", 0.64, 314, 0.32)
-        makeTradeFilterBox("MAX AGE", "MaxAge", 0, 354, 0.32)
-        makeTradeFilterBox("MIN BASE KG", "MinBaseKG", 0.32, 354, 0.32)
-        makeTradeFilterBox("MAX BASE KG", "MaxBaseKG", 0.64, 354, 0.32)
+        local function summarizeRuleMuts(tbl)
+            local list = {}
+            for k, v in pairs(tbl or {}) do
+                if v == true then table.insert(list, k) end
+            end
+            table.sort(list)
+            if #list == 0 then return "Mut: Semua" end
+            if #list == 1 then return "Mut: " .. list[1] end
+            return "Mut: " .. list[1] .. " +" .. (#list - 1)
+        end
 
-        -- Row 5: Mutation filter (empty = all mutations)
+        -- Render Target Cards (Exact Screenshot Style: Species Title + 4 rounded boxes KG MIN | KG MAX | AGE MIN | AGE MAX + gold border!)
+        renderRuleCards = function()
+            for _, c in ipairs(rulesScroll:GetChildren()) do
+                if c:IsA("Frame") or c:IsA("TextLabel") then c:Destroy() end
+            end
+            local keys = getRuleKeysSorted()
+            if #keys == 0 then
+                local empty = create("Frame", {
+                    Size = UDim2.new(1, -6, 0, 62),
+                    BackgroundColor3 = THEME.BgCard,
+                    Parent = rulesScroll,
+                })
+                addCorner(empty, 8)
+                addStroke(empty, THEME.Border, 1)
+                create("TextLabel", {
+                    Size = UDim2.new(1, -20, 1, 0),
+                    Position = UDim2.fromOffset(10, 0),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamMedium,
+                    Text = "Belum ada pet target trade.\nKlik \"+ Pilih Pet\" atau buka tab \"Pick Pet\" untuk menambah jenis pet.",
+                    TextSize = 11,
+                    TextColor3 = THEME.TextSecondary,
+                    Parent = empty,
+                })
+                refreshMatchPreview()
+                return
+            end
+
+            for idx, petName in ipairs(keys) do
+                local rule = Tcfg.Rules[petName]
+                local matchedList = getMatchingTradePets(petName)
+
+                local card = create("Frame", {
+                    Size = UDim2.new(1, -6, 0, 82),
+                    BackgroundColor3 = THEME.BgCard,
+                    LayoutOrder = idx,
+                    Parent = rulesScroll,
+                })
+                addCorner(card, 10)
+                addStroke(card, THEME.Accent, 1)
+
+                -- Header Row: Bold Species Name + Count + Mutation Button + Hapus
+                create("TextLabel", {
+                    Size = UDim2.new(1, -184, 0, 22),
+                    Position = UDim2.fromOffset(14, 8),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamBold,
+                    Text = string.format("%s  (%d cocok)", petName, #matchedList),
+                    TextSize = 13,
+                    TextColor3 = THEME.TextPrimary,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Parent = card,
+                })
+
+                local mutBtn = create("TextButton", {
+                    Size = UDim2.fromOffset(106, 20),
+                    Position = UDim2.new(1, -172, 0, 9),
+                    BackgroundColor3 = THEME.BgInput,
+                    Font = Enum.Font.GothamBold,
+                    Text = summarizeRuleMuts(rule.Mutations),
+                    TextSize = 9,
+                    TextColor3 = hasAnyKeyTrue(rule.Mutations) and THEME.AccentBright or THEME.TextSecondary,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    Parent = card,
+                })
+                addCorner(mutBtn, 5)
+                addStroke(mutBtn, hasAnyKeyTrue(rule.Mutations) and THEME.AccentDim or THEME.Border, 1)
+                mutBtn.MouseButton1Click:Connect(function()
+                    openRuleMutationPicker(petName, rule)
+                end)
+
+                local delBtn = create("TextButton", {
+                    Size = UDim2.fromOffset(52, 20),
+                    Position = UDim2.new(1, -60, 0, 9),
+                    BackgroundColor3 = Color3.fromRGB(70, 24, 24),
+                    Font = Enum.Font.GothamBold,
+                    Text = "Hapus",
+                    TextSize = 9,
+                    TextColor3 = Color3.fromRGB(255, 190, 190),
+                    Parent = card,
+                })
+                addCorner(delBtn, 5)
+                delBtn.MouseButton1Click:Connect(function()
+                    Tcfg.Rules[petName] = nil
+                    saveConfig()
+                    renderRuleCards()
+                end)
+
+                -- 4-Column Inputs Row: KG MIN | KG MAX | AGE MIN | AGE MAX (Exact screenshot!)
+                local fieldDefs = {
+                    { Label = "KG MIN", Key = "KGMin" },
+                    { Label = "KG MAX", Key = "KGMax" },
+                    { Label = "AGE MIN", Key = "AgeMin" },
+                    { Label = "AGE MAX", Key = "AgeMax" },
+                }
+                local rowFrame = create("Frame", {
+                    Size = UDim2.new(1, -24, 0, 42),
+                    Position = UDim2.fromOffset(12, 34),
+                    BackgroundTransparency = 1,
+                    Parent = card,
+                })
+                for fi, fd in ipairs(fieldDefs) do
+                    local col = create("Frame", {
+                        Size = UDim2.new(0.25, -8, 1, 0),
+                        Position = UDim2.new((fi - 1) * 0.25, 4, 0, 0),
+                        BackgroundTransparency = 1,
+                        Parent = rowFrame,
+                    })
+                    create("TextLabel", {
+                        Size = UDim2.new(1, 0, 0, 13),
+                        BackgroundTransparency = 1,
+                        Font = Enum.Font.GothamMedium,
+                        Text = fd.Label,
+                        TextSize = 9,
+                        TextColor3 = THEME.TextSecondary,
+                        Parent = col,
+                    })
+                    local box = create("TextBox", {
+                        Size = UDim2.new(1, 0, 0, 24),
+                        Position = UDim2.fromOffset(0, 15),
+                        BackgroundColor3 = THEME.BgInput,
+                        Font = Enum.Font.GothamBold,
+                        PlaceholderText = "All",
+                        PlaceholderColor3 = THEME.TextMuted,
+                        Text = tostring(rule[fd.Key] or ""),
+                        TextSize = 11,
+                        TextColor3 = THEME.TextPrimary,
+                        ClearTextOnFocus = false,
+                        Parent = col,
+                    })
+                    addCorner(box, 7)
+                    addStroke(box, THEME.Border, 1)
+                    box.FocusLost:Connect(function()
+                        local raw = tostring(box.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                        if raw ~= "" then
+                            local n = parseOptNum(raw)
+                            raw = n and tostring(n) or ""
+                        end
+                        rule[fd.Key] = raw
+                        box.Text = raw
+                        saveConfig()
+                        refreshMatchPreview()
+                    end)
+                end
+            end
+            refreshMatchPreview()
+        end
+
+        goPickBtn.MouseButton1Click:Connect(function()
+            switchMiscTab("Pick Pet")
+        end)
+        clearRulesBtn.MouseButton1Click:Connect(function()
+            table.clear(Tcfg.Rules)
+            saveConfig()
+            renderRuleCards()
+        end)
+
+        --// Build MISC Sub-Tab 2: PICK PET (Full-row gold toggle matching AUTO HATCH)
+        local pickHeader = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundColor3 = THEME.BgCard,
+            Parent = pickPetPage,
+        })
+        addCorner(pickHeader, 8)
+        addStroke(pickHeader, THEME.Border, 1)
         create("TextLabel", {
-            Size = UDim2.new(1, -130, 0, 14),
-            Position = UDim2.fromOffset(10, 396),
+            Size = UDim2.new(1, -24, 1, 0),
+            Position = UDim2.fromOffset(10, 0),
             BackgroundTransparency = 1,
             Font = Enum.Font.GothamBold,
-            Text = "Filter Mutasi (kosong = semua mutasi):",
-            TextSize = 9,
-            TextColor3 = THEME.TextSecondary,
+            Text = "( PICK PET ) Pilih Jenis Pet untuk Auto Trade",
+            TextSize = 11,
+            TextColor3 = THEME.Accent,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = tradeCard,
+            Parent = pickHeader,
         })
-        local mutClearBtn = create("TextButton", {
-            Size = UDim2.fromOffset(52, 16),
-            Position = UDim2.new(1, -62, 0, 395),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.GothamBold,
-            Text = "Clear",
-            TextSize = 9,
-            TextColor3 = THEME.Red,
-            Parent = tradeCard,
-        })
-        addCorner(mutClearBtn, 5)
-        addStroke(mutClearBtn, THEME.Border, 1)
 
-        local mutSearch = create("TextBox", {
-            Size = UDim2.new(1, -20, 0, 20),
-            Position = UDim2.fromOffset(10, 412),
+        local spToolbar = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 24),
+            Position = UDim2.fromOffset(0, 34),
+            BackgroundTransparency = 1,
+            Parent = pickPetPage,
+        })
+        local spSearch = create("TextBox", {
+            Size = UDim2.new(1, -132, 1, 0),
             BackgroundColor3 = THEME.BgInput,
             Font = Enum.Font.Gotham,
-            PlaceholderText = "Cari mutasi (Normal / Nightmare / dll)...",
-            PlaceholderColor3 = THEME.TextMuted,
+            PlaceholderText = "Search pet species...",
+            PlaceholderColor3 = THEME.TextSecondary,
             Text = "",
-            TextSize = 9,
+            TextSize = 11,
             TextColor3 = THEME.TextPrimary,
             ClearTextOnFocus = false,
-            Parent = tradeCard,
+            Parent = spToolbar,
         })
-        addCorner(mutSearch, 5)
-        addStroke(mutSearch, THEME.Border, 1)
+        addCorner(spSearch, 6)
+        addStroke(spSearch, THEME.Border, 1)
 
-        local mutScroll = create("ScrollingFrame", {
-            Size = UDim2.new(1, -20, 0, 54),
-            Position = UDim2.fromOffset(10, 436),
-            BackgroundColor3 = THEME.BgInput,
+        local spRefreshBtn = create("TextButton", {
+            Size = UDim2.fromOffset(62, 24),
+            Position = UDim2.new(1, -126, 0, 0),
+            BackgroundColor3 = THEME.BgCard,
+            Font = Enum.Font.GothamBold,
+            Text = "Refresh",
+            TextSize = 10,
+            TextColor3 = THEME.TextPrimary,
+            Parent = spToolbar,
+        })
+        addCorner(spRefreshBtn, 6)
+        addStroke(spRefreshBtn, THEME.Border, 1)
+
+        local spClearBtn = create("TextButton", {
+            Size = UDim2.fromOffset(58, 24),
+            Position = UDim2.new(1, -58, 0, 0),
+            BackgroundColor3 = THEME.BgCard,
+            Font = Enum.Font.GothamBold,
+            Text = "Clear",
+            TextSize = 10,
+            TextColor3 = THEME.Red,
+            Parent = spToolbar,
+        })
+        addCorner(spClearBtn, 6)
+        addStroke(spClearBtn, THEME.Border, 1)
+
+        local spScroll = create("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 1, -66),
+            Position = UDim2.fromOffset(0, 64),
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            ScrollBarThickness = 3,
+            ScrollBarThickness = 4,
             ScrollBarImageColor3 = THEME.Accent,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.fromScale(0, 0),
-            Parent = tradeCard,
+            Parent = pickPetPage,
         })
-        addCorner(mutScroll, 5)
-        addStroke(mutScroll, THEME.Border, 1)
-        create("UIGridLayout", {
-            CellSize = UDim2.new(0.33, -4, 0, 20),
-            CellPadding = UDim2.fromOffset(3, 3),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = mutScroll,
-        })
+        create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = spScroll })
 
         local function renderSpecies()
             for _, c in ipairs(spScroll:GetChildren()) do
-                if c:IsA("TextButton") then c:Destroy() end
+                if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
             end
             local q = string.lower(spSearch.Text or "")
             local list, counts = getAllSpeciesCounts()
+            local shown = 0
             for idx, petName in ipairs(list) do
                 if q == "" or string.find(string.lower(petName), q, 1, true) then
-                    local sel = (Tcfg.SelectedPetTypes[petName] == true)
+                    shown += 1
+                    local sel = (type(Tcfg.Rules[petName]) == "table")
                     local cnt = counts[petName] or 0
                     local row = create("TextButton", {
-                        Size = UDim2.new(1, -6, 0, 22),
+                        Size = UDim2.new(1, -6, 0, 26),
                         BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
                         Font = Enum.Font.GothamBold,
-                        Text = string.format("  %s (x%d)", petName, cnt),
-                        TextSize = 10,
+                        Text = string.format("  %s  (x%d)", petName, cnt),
+                        TextSize = 11,
                         TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
                         TextXAlignment = Enum.TextXAlignment.Left,
                         TextTruncate = Enum.TextTruncate.AtEnd,
                         LayoutOrder = idx,
                         Parent = spScroll,
                     })
-                    addCorner(row, 5)
+                    addCorner(row, 6)
                     if not sel then addStroke(row, THEME.Border, 1) end
                     row.MouseButton1Click:Connect(function()
-                        if Tcfg.SelectedPetTypes[petName] then
-                            Tcfg.SelectedPetTypes[petName] = nil
+                        if Tcfg.Rules[petName] then
+                            Tcfg.Rules[petName] = nil
                         else
-                            Tcfg.SelectedPetTypes[petName] = true
+                            Tcfg.Rules[petName] = {
+                                KGMin = "0",
+                                KGMax = "9999",
+                                AgeMin = "1",
+                                AgeMax = "999",
+                                Mutations = {},
+                            }
                         end
                         saveConfig()
                         renderSpecies()
-                        refreshMatchPreview()
+                        renderRuleCards()
                     end)
                 end
             end
+            if shown == 0 then
+                create("TextLabel", {
+                    Size = UDim2.new(1, 0, 0, 28),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.Gotham,
+                    Text = "Tidak ada jenis pet cocok.",
+                    TextSize = 11,
+                    TextColor3 = THEME.TextSecondary,
+                    Parent = spScroll,
+                })
+            end
         end
-        spRefreshBtn.MouseButton1Click:Connect(function()
-            renderSpecies()
-            refreshMatchPreview()
-        end)
+        spRefreshBtn.MouseButton1Click:Connect(renderSpecies)
         spClearBtn.MouseButton1Click:Connect(function()
-            table.clear(Tcfg.SelectedPetTypes)
+            table.clear(Tcfg.Rules)
             saveConfig()
             renderSpecies()
-            refreshMatchPreview()
+            renderRuleCards()
         end)
         spSearch:GetPropertyChangedSignal("Text"):Connect(renderSpecies)
-
-        local allTradeMuts = getAllTradeMutationNames()
-        local function renderTradeMuts()
-            for _, c in ipairs(mutScroll:GetChildren()) do
-                if c:IsA("TextButton") then c:Destroy() end
-            end
-            local q = string.lower(mutSearch.Text or "")
-            local sorted = {}
-            for _, m in ipairs(allTradeMuts) do
-                if q == "" or string.find(string.lower(m), q, 1, true) then
-                    table.insert(sorted, m)
-                end
-            end
-            table.sort(sorted, function(a, b)
-                local sa = Tcfg.SelectedMutations[a] == true
-                local sb = Tcfg.SelectedMutations[b] == true
-                if sa ~= sb then return sa end
-                return a < b
-            end)
-            for idx, m in ipairs(sorted) do
-                local sel = (Tcfg.SelectedMutations[m] == true)
-                local b = create("TextButton", {
-                    BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
-                    Font = Enum.Font.GothamBold,
-                    Text = m,
-                    TextSize = 9,
-                    TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    LayoutOrder = idx,
-                    Parent = mutScroll,
-                })
-                addCorner(b, 4)
-                b.MouseButton1Click:Connect(function()
-                    if Tcfg.SelectedMutations[m] then
-                        Tcfg.SelectedMutations[m] = nil
-                    else
-                        Tcfg.SelectedMutations[m] = true
-                    end
-                    saveConfig()
-                    renderTradeMuts()
-                    refreshMatchPreview()
-                end)
-            end
-        end
-        mutClearBtn.MouseButton1Click:Connect(function()
-            table.clear(Tcfg.SelectedMutations)
-            saveConfig()
-            renderTradeMuts()
-            refreshMatchPreview()
-        end)
-        mutSearch:GetPropertyChangedSignal("Text"):Connect(renderTradeMuts)
-
-        -- Row 6: Start / Stop Auto Trade + Status
-        local tradeStartBtn = create("TextButton", {
-            Size = UDim2.new(0.62, -12, 0, 28),
-            Position = UDim2.fromOffset(10, 512),
-            BackgroundColor3 = THEME.Accent,
-            Font = Enum.Font.GothamBlack,
-            Text = "START AUTO TRADE",
-            TextSize = 11,
-            TextColor3 = THEME.TextDark,
-            Parent = tradeCard,
-        })
-        addCorner(tradeStartBtn, 6)
-
-        local tradeStopBtn = create("TextButton", {
-            Size = UDim2.new(0.38, -14, 0, 28),
-            Position = UDim2.new(0.62, 4, 0, 512),
-            BackgroundColor3 = THEME.BgDimBtn,
-            Font = Enum.Font.GothamBold,
-            Text = "STOP",
-            TextSize = 11,
-            TextColor3 = THEME.TextSecondary,
-            Parent = tradeCard,
-        })
-        addCorner(tradeStopBtn, 6)
-        addStroke(tradeStopBtn, THEME.Border, 1)
-
-        Trt.StatusLabel = create("TextLabel", {
-            Size = UDim2.new(1, -20, 0, 16),
-            Position = UDim2.fromOffset(10, 543),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.Gotham,
-            Text = "TRADE: IDLE",
-            TextSize = 9,
-            TextColor3 = THEME.TextSecondary,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            Parent = tradeCard,
-        })
 
         refreshTradeButtons = function()
             local uf = Tcfg.AutoUnfavorite == true
@@ -7862,17 +8233,21 @@ do
             acceptBtn.Text = ac and "Auto Accept Trade & Gift: ON" or "Auto Accept Trade & Gift: OFF"
 
             if Trt.Running then
-                tradeStartBtn.BackgroundColor3 = THEME.Green
-                tradeStartBtn.TextColor3 = THEME.TextDark
-                tradeStartBtn.Text = "AUTO TRADE RUNNING"
-                tradeStopBtn.BackgroundColor3 = THEME.Red
-                tradeStopBtn.TextColor3 = Color3.new(1, 1, 1)
-            else
                 tradeStartBtn.BackgroundColor3 = THEME.Accent
                 tradeStartBtn.TextColor3 = THEME.TextDark
-                tradeStartBtn.Text = "START AUTO TRADE"
+                tradeStartBtn.Text = "RUNNING"
+                tradeStartStroke.Color = THEME.AccentBright
+                tradeStopBtn.BackgroundColor3 = THEME.Red
+                tradeStopBtn.TextColor3 = Color3.new(1, 1, 1)
+                tradeStopStroke.Color = Color3.fromRGB(255, 120, 120)
+            else
+                tradeStartBtn.BackgroundColor3 = THEME.BgDimBtn
+                tradeStartBtn.TextColor3 = THEME.TextMuted
+                tradeStartBtn.Text = "START"
+                tradeStartStroke.Color = THEME.Border
                 tradeStopBtn.BackgroundColor3 = THEME.BgDimBtn
                 tradeStopBtn.TextColor3 = THEME.TextSecondary
+                tradeStopStroke.Color = THEME.Border
             end
         end
 
@@ -7880,7 +8255,7 @@ do
             Tcfg.AutoUnfavorite = not Tcfg.AutoUnfavorite
             saveConfig()
             refreshTradeButtons()
-            refreshMatchPreview()
+            renderRuleCards()
         end)
         acceptBtn.MouseButton1Click:Connect(function()
             Tcfg.AutoAcceptEnabled = not Tcfg.AutoAcceptEnabled
@@ -7897,26 +8272,34 @@ do
         tradeStopBtn.MouseButton1Click:Connect(function() stopAutoTrade("DIHENTIKAN") end)
 
         Players.PlayerAdded:Connect(function()
-            if ScreenGui.Parent then renderPlayers() end
+            if ScreenGui.Parent then
+                refreshTargetPlayerText()
+                if modalOverlay.Visible and activeModalRenderer then activeModalRenderer() end
+            end
         end)
         Players.PlayerRemoving:Connect(function()
-            if ScreenGui.Parent then renderPlayers() end
+            if ScreenGui.Parent then
+                refreshTargetPlayerText()
+                if modalOverlay.Visible and activeModalRenderer then activeModalRenderer() end
+            end
         end)
 
+        miscRenderers["Auto Trade"] = function()
+            refreshTradeButtons()
+            renderRuleCards()
+        end
+        miscRenderers["Pick Pet"] = renderSpecies
+
         Trt.DisconnectAll = disconnectTradeConns
-        refreshTradeButtons()
-        renderPlayers()
-        renderSpecies()
-        renderTradeMuts()
-        refreshMatchPreview()
+        switchMiscTab(Trt.CurrentSubTab or "Auto Trade")
     end
 
-    -- Card 4: Quick Actions & Script Control
+    -- Card 4: Quick Actions & Script Control (inside Server tab)
     local utilCard = create("Frame", {
         Size = UDim2.new(1, -6, 0, 114),
         BackgroundColor3 = THEME.BgCard,
-        LayoutOrder = 4,
-        Parent = miscScroll,
+        LayoutOrder = 2,
+        Parent = serverScroll,
     })
     addCorner(utilCard, 8)
     addStroke(utilCard, THEME.Border, 1)
