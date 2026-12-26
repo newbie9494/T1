@@ -949,14 +949,20 @@ local function parseNum(str, fallback)
     return tonumber(cleaned) or fallback
 end
 
+
 local function formatSecondsClock(secs)
     local s = math.max(0, math.ceil(tonumber(secs) or 0))
-    local m = math.floor(s / 60)
+    local h = math.floor(s / 3600)
+    local m = math.floor((s % 3600) / 60)
     local rem = s % 60
-    if m > 0 then
-        return string.format("%02d:%02d (%ds)", m, rem, s)
+
+    if h > 0 then
+        return string.format("%02d:%02d:%02d", h, m, rem)
+    elseif m > 0 then
+        return string.format("%02d:%02d", m, rem)
+    else
+        return string.format("%02d", rem)
     end
-    return string.format("%ds", s)
 end
 
 local function formatHMS(totalSeconds)
