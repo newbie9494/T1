@@ -3646,40 +3646,68 @@ ModalSearch:GetPropertyChangedSignal("Text"):Connect(function()
     end
 end)
 
-local function openSelectionModalImpl(title, getItemsFn, onSelectFn)
+local function openSelectionModalImpl(title, getItemsFn, onSelectFn, opts)
     ModalTitle.Text = title
+    ModalSearch.PlaceholderText = (opts and opts.Placeholder) or "Search..."
     ModalSearch.Text = ""
+    local keepOpen = (opts and opts.KeepOpen == true) or false
 
     local function renderItems()
         for _, child in ipairs(ModalScroll:GetChildren()) do
-            if child:IsA("TextButton") then child:Destroy() end
+            if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end
         end
         local q = string.lower(ModalSearch.Text or "")
         local items = getItemsFn()
         for idx, item in ipairs(items) do
-            local label = type(item) == "table" and item.Label or tostring(item)
-            local value = type(item) == "table" and item.Value or item
-            local selected = type(item) == "table" and item.Selected or false
-            local dim = type(item) == "table" and item.Dim or false
+            local isTable = (type(item) == "table")
+            local isHeader = isTable and item.IsHeader == true
+            local label = isTable and item.Label or tostring(item)
+            local value = isTable and item.Value or item
+            local selected = isTable and item.Selected or false
+            local dim = isTable and item.Dim or false
+            local searchHay = string.lower((isTable and item.SearchText) or label)
 
-            if q == "" or string.find(string.lower(label), q, 1, true) then
-                local btn = create("TextButton", {
-                    Size = UDim2.new(1, -6, 0, 26),
-                    BackgroundColor3 = selected and Color3.fromRGB(48, 42, 16) or THEME.BgCard,
-                    Font = Enum.Font.GothamMedium,
-                    Text = label,
-                    TextSize = 11,
-                    TextColor3 = selected and THEME.Accent or (dim and THEME.TextSecondary or THEME.TextPrimary),
-                    LayoutOrder = idx,
-                    ZIndex = 43,
-                    Parent = ModalScroll,
-                })
-                addCorner(btn, 6)
-                addStroke(btn, selected and THEME.AccentDim or THEME.Border, 1)
-                btn.MouseButton1Click:Connect(function()
-                    onSelectFn(value)
-                    ModalOverlay.Visible = false
-                end)
+            if q == "" or string.find(searchHay, q, 1, true) then
+                if isHeader then
+                    local hdr = create("TextLabel", {
+                        Size = UDim2.new(1, -6, 0, 20),
+                        BackgroundColor3 = Color3.fromRGB(28, 24, 14),
+                        Font = Enum.Font.GothamBold,
+                        Text = "  " .. label,
+                        TextSize = 10,
+                        TextColor3 = THEME.Accent,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        LayoutOrder = idx,
+                        ZIndex = 43,
+                        Parent = ModalScroll,
+                    })
+                    addCorner(hdr, 5)
+                    addStroke(hdr, THEME.AccentDim, 1)
+                else
+                    local btn = create("TextButton", {
+                        Size = UDim2.new(1, -6, 0, 26),
+                        BackgroundColor3 = selected and THEME.Accent or THEME.BgCard,
+                        Font = Enum.Font.GothamBold,
+                        Text = label,
+                        TextSize = 11,
+                        TextColor3 = selected and THEME.TextDark or (dim and THEME.TextSecondary or THEME.TextPrimary),
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        LayoutOrder = idx,
+                        ZIndex = 43,
+                        Parent = ModalScroll,
+                    })
+                    addCorner(btn, 6)
+                    addStroke(btn, selected and THEME.AccentBright or THEME.Border, 1)
+                    btn.MouseButton1Click:Connect(function()
+                        onSelectFn(value)
+                        if keepOpen then
+                            renderItems()
+                        else
+                            ModalOverlay.Visible = false
+                        end
+                    end)
+                end
             end
         end
     end
@@ -4407,38 +4435,90 @@ do local _ = (function()
     end)
 
     selectPetModalBtn.MouseButton1Click:Connect(function()
-        openSelectionModal("Select Pet Type", function()
-            local seen = {}
-            local names = {}
-            local function push(n)
-                if n and not seen[n] then
-                    seen[n] = true
-                    table.insert(names, n)
+        openSelectionModal("Select Pet Type (By Egg)", function()
+            local seenInEggs = {}
+            local eggNames = {}
+            for eggName, eggData in pairs(PetEggs) do
+                if type(eggData) == "table" and type(eggData.RarityData) == "table" and type(eggData.RarityData.Items) == "table" then
+                    if next(eggData.RarityData.Items) ~= nil then
+                        table.insert(eggNames, eggName)
+                    end
                 end
             end
-            for pName in pairs(PetList) do push(pName) end
-            for _, pet in ipairs(getAllOwnedPets()) do push(pet.PetType) end
-            table.sort(names)
+            table.sort(eggNames)
 
             local items = {}
-            for _, pName in ipairs(names) do
+            -- 1. Group pets by source Egg (searching egg name reveals ALL pets from that egg!)
+            for _, eggName in ipairs(eggNames) do
+                local eggItems = PetEggs[eggName].RarityData.Items
+                local petList = {}
+                for pName in pairs(eggItems) do
+                    if type(pName) == "string" and pName ~= "" then
+                        table.insert(petList, pName)
+                        seenInEggs[pName] = true
+                    end
+                end
+                table.sort(petList)
+                if #petList > 0 then
+                    table.insert(items, {
+                        IsHeader = true,
+                        Label = string.format("%s (%d pet)", eggName, #petList),
+                        SearchText = eggName .. " " .. table.concat(petList, " "),
+                    })
+                    for _, pName in ipairs(petList) do
+                        table.insert(items, {
+                            Label = pName,
+                            Value = pName,
+                            Selected = (State.Config.PetRules[pName] ~= nil),
+                            SearchText = pName .. " " .. eggName,
+                        })
+                    end
+                end
+            end
+
+            -- 2. Other / unlisted pets (not mapped to any PetEggs entry)
+            local otherSeen = {}
+            local otherPets = {}
+            local function pushOther(n)
+                if type(n) == "string" and n ~= "" and not seenInEggs[n] and not otherSeen[n] then
+                    otherSeen[n] = true
+                    table.insert(otherPets, n)
+                end
+            end
+            for pName in pairs(PetList) do pushOther(pName) end
+            for _, pet in ipairs(getAllOwnedPets()) do pushOther(pet.PetType) end
+            table.sort(otherPets)
+            if #otherPets > 0 then
                 table.insert(items, {
-                    Label = pName,
-                    Value = pName,
-                    Selected = (State.Config.PetRules[pName] ~= nil),
+                    IsHeader = true,
+                    Label = string.format("Other / Unlisted Pets (%d pet)", #otherPets),
+                    SearchText = "other unlisted " .. table.concat(otherPets, " "),
                 })
+                for _, pName in ipairs(otherPets) do
+                    table.insert(items, {
+                        Label = pName,
+                        Value = pName,
+                        Selected = (State.Config.PetRules[pName] ~= nil),
+                        SearchText = pName .. " other unlisted",
+                    })
+                end
             end
             return items
         end, function(chosenPet)
-            if not State.Config.PetRules[chosenPet] then
+            if State.Config.PetRules[chosenPet] then
+                State.Config.PetRules[chosenPet] = nil
+            else
                 State.Config.PetRules[chosenPet] = {
                     Mode = "SELL_BELOW_KG",
                     TargetKG = 3,
                 }
-                saveConfig()
-                populateRulesList()
             end
-        end)
+            saveConfig()
+            populateRulesList()
+        end, {
+            KeepOpen = true,
+            Placeholder = "Search egg name or pet name...",
+        })
     end)
 
     refreshAllTeamLists["Config"] = populateRulesList
@@ -6611,14 +6691,14 @@ do local _ = (function()
 end)() end
 
 --// =====================================================
---// PAGE 3: MISC (Pill Sub-Tabs: Auto Trade, Pick Pet, Server, Webhook)
+--// PAGE 3: MISC (Pill Sub-Tabs: Auto Trade, Server, Webhook)
 --// =====================================================
 do local _ = (function()
     local miscPage = SidebarPages["MISC"]
     local Tcfg = State.Config.Trade
     local Trt = State.Trade
 
-    local miscSubTabs = { "Auto Trade", "Pick Pet", "Server", "Webhook" }
+    local miscSubTabs = { "Auto Trade", "Server", "Webhook" }
     local miscSubButtons = {}
     local miscSubFrames = {}
     local miscRenderers = {}
@@ -6660,7 +6740,7 @@ do local _ = (function()
 
     for idx, tName in ipairs(miscSubTabs) do
         local btn = create("TextButton", {
-            Size = UDim2.new(0.25, -5, 0, 28),
+            Size = UDim2.new(1 / 3, -4, 0, 28),
             BackgroundColor3 = THEME.BgCard,
             Font = Enum.Font.GothamBold,
             Text = tName,
@@ -6910,7 +6990,7 @@ do local _ = (function()
     })
 
     --// -------------------------------------------------
-    --// MISC SUB-TABS 1 & 2: AUTO TRADE & PICK PET
+    --// MISC SUB-TAB 1: AUTO TRADE (Target Cards + Select Pet Type Modal)
     --// -------------------------------------------------
     do
         local function getTradeRemote(name)
@@ -7266,7 +7346,7 @@ do local _ = (function()
                 return
             end
             if next(Tcfg.Rules or {}) == nil then
-                setTradeStatus("Pilih minimal 1 jenis pet di tab Pick Pet!")
+                setTradeStatus("Pilih minimal 1 jenis pet lewat 'Select Pet...'!")
                 return
             end
             bindTradeListeners()
@@ -7463,9 +7543,8 @@ do local _ = (function()
             end)
         end
 
-        --// Build MISC Sub-Tab 1: AUTO TRADE (Target Cards matching screenshot!)
+        --// Build MISC Sub-Tab 1: AUTO TRADE (Target Cards + Select Pet Type modal)
         local autoTradePage = miscSubFrames["Auto Trade"]
-        local pickPetPage = miscSubFrames["Pick Pet"]
 
         -- Compact Player + Toggles Header Card
         local topCtrl = create("Frame", {
@@ -7549,11 +7628,11 @@ do local _ = (function()
             Parent = listHeader,
         })
         local goPickBtn = create("TextButton", {
-            Size = UDim2.fromOffset(86, 20),
-            Position = UDim2.new(1, -148, 0, 1),
+            Size = UDim2.fromOffset(92, 20),
+            Position = UDim2.new(1, -154, 0, 1),
             BackgroundColor3 = THEME.Accent,
             Font = Enum.Font.GothamBold,
-            Text = "+ Pilih Pet",
+            Text = "Select Pet...",
             TextSize = 10,
             TextColor3 = THEME.TextDark,
             Parent = listHeader,
@@ -7942,7 +8021,7 @@ do local _ = (function()
                     Position = UDim2.fromOffset(10, 0),
                     BackgroundTransparency = 1,
                     Font = Enum.Font.GothamMedium,
-                    Text = "Belum ada pet target trade.\nKlik \"+ Pilih Pet\" atau buka tab \"Pick Pet\" untuk menambah jenis pet.",
+                    Text = "Belum ada pet target trade.\nKlik \"Select Pet...\" di atas untuk memilih jenis pet.",
                     TextSize = 11,
                     TextColor3 = THEME.TextSecondary,
                     Parent = empty,
@@ -8073,158 +8152,44 @@ do local _ = (function()
         end
 
         goPickBtn.MouseButton1Click:Connect(function()
-            switchMiscTab("Pick Pet")
+            openSelectionModal("Select Pet Type", function()
+                local list, counts = getAllSpeciesCounts()
+                local items = {}
+                for _, petName in ipairs(list) do
+                    local cnt = counts[petName] or 0
+                    local lbl = (cnt > 0) and string.format("%s  (x%d)", petName, cnt) or petName
+                    table.insert(items, {
+                        Label = lbl,
+                        Value = petName,
+                        Selected = (type(Tcfg.Rules[petName]) == "table"),
+                        SearchText = petName,
+                    })
+                end
+                return items
+            end, function(petName)
+                if Tcfg.Rules[petName] then
+                    Tcfg.Rules[petName] = nil
+                else
+                    Tcfg.Rules[petName] = {
+                        KGMin = "0",
+                        KGMax = "9999",
+                        AgeMin = "1",
+                        AgeMax = "999",
+                        Mutations = {},
+                    }
+                end
+                saveConfig()
+                renderRuleCards()
+            end, {
+                KeepOpen = true,
+                Placeholder = "Search...",
+            })
         end)
         clearRulesBtn.MouseButton1Click:Connect(function()
             table.clear(Tcfg.Rules)
             saveConfig()
             renderRuleCards()
         end)
-
-        --// Build MISC Sub-Tab 2: PICK PET (Full-row gold toggle matching AUTO HATCH)
-        local pickHeader = create("Frame", {
-            Size = UDim2.new(1, 0, 0, 28),
-            BackgroundColor3 = THEME.BgCard,
-            Parent = pickPetPage,
-        })
-        addCorner(pickHeader, 8)
-        addStroke(pickHeader, THEME.Border, 1)
-        create("TextLabel", {
-            Size = UDim2.new(1, -24, 1, 0),
-            Position = UDim2.fromOffset(10, 0),
-            BackgroundTransparency = 1,
-            Font = Enum.Font.GothamBold,
-            Text = "( PICK PET ) Pilih Jenis Pet untuk Auto Trade",
-            TextSize = 11,
-            TextColor3 = THEME.Accent,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = pickHeader,
-        })
-
-        local spToolbar = create("Frame", {
-            Size = UDim2.new(1, 0, 0, 24),
-            Position = UDim2.fromOffset(0, 34),
-            BackgroundTransparency = 1,
-            Parent = pickPetPage,
-        })
-        local spSearch = create("TextBox", {
-            Size = UDim2.new(1, -132, 1, 0),
-            BackgroundColor3 = THEME.BgInput,
-            Font = Enum.Font.Gotham,
-            PlaceholderText = "Search pet species...",
-            PlaceholderColor3 = THEME.TextSecondary,
-            Text = "",
-            TextSize = 11,
-            TextColor3 = THEME.TextPrimary,
-            ClearTextOnFocus = false,
-            Parent = spToolbar,
-        })
-        addCorner(spSearch, 6)
-        addStroke(spSearch, THEME.Border, 1)
-
-        local spRefreshBtn = create("TextButton", {
-            Size = UDim2.fromOffset(62, 24),
-            Position = UDim2.new(1, -126, 0, 0),
-            BackgroundColor3 = THEME.BgCard,
-            Font = Enum.Font.GothamBold,
-            Text = "Refresh",
-            TextSize = 10,
-            TextColor3 = THEME.TextPrimary,
-            Parent = spToolbar,
-        })
-        addCorner(spRefreshBtn, 6)
-        addStroke(spRefreshBtn, THEME.Border, 1)
-
-        local spClearBtn = create("TextButton", {
-            Size = UDim2.fromOffset(58, 24),
-            Position = UDim2.new(1, -58, 0, 0),
-            BackgroundColor3 = THEME.BgCard,
-            Font = Enum.Font.GothamBold,
-            Text = "Clear",
-            TextSize = 10,
-            TextColor3 = THEME.Red,
-            Parent = spToolbar,
-        })
-        addCorner(spClearBtn, 6)
-        addStroke(spClearBtn, THEME.Border, 1)
-
-        local spScroll = create("ScrollingFrame", {
-            Size = UDim2.new(1, 0, 1, -66),
-            Position = UDim2.fromOffset(0, 64),
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            ScrollBarThickness = 4,
-            ScrollBarImageColor3 = THEME.Accent,
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            CanvasSize = UDim2.fromScale(0, 0),
-            Parent = pickPetPage,
-        })
-        create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = spScroll })
-
-        local function renderSpecies()
-            for _, c in ipairs(spScroll:GetChildren()) do
-                if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
-            end
-            local q = string.lower(spSearch.Text or "")
-            local list, counts = getAllSpeciesCounts()
-            local shown = 0
-            for idx, petName in ipairs(list) do
-                if q == "" or string.find(string.lower(petName), q, 1, true) then
-                    shown += 1
-                    local sel = (type(Tcfg.Rules[petName]) == "table")
-                    local cnt = counts[petName] or 0
-                    local row = create("TextButton", {
-                        Size = UDim2.new(1, -6, 0, 26),
-                        BackgroundColor3 = sel and THEME.Accent or THEME.BgCard,
-                        Font = Enum.Font.GothamBold,
-                        Text = string.format("  %s  (x%d)", petName, cnt),
-                        TextSize = 11,
-                        TextColor3 = sel and THEME.TextDark or THEME.TextPrimary,
-                        TextXAlignment = Enum.TextXAlignment.Left,
-                        TextTruncate = Enum.TextTruncate.AtEnd,
-                        LayoutOrder = idx,
-                        Parent = spScroll,
-                    })
-                    addCorner(row, 6)
-                    if not sel then addStroke(row, THEME.Border, 1) end
-                    row.MouseButton1Click:Connect(function()
-                        if Tcfg.Rules[petName] then
-                            Tcfg.Rules[petName] = nil
-                        else
-                            Tcfg.Rules[petName] = {
-                                KGMin = "0",
-                                KGMax = "9999",
-                                AgeMin = "1",
-                                AgeMax = "999",
-                                Mutations = {},
-                            }
-                        end
-                        saveConfig()
-                        renderSpecies()
-                        renderRuleCards()
-                    end)
-                end
-            end
-            if shown == 0 then
-                create("TextLabel", {
-                    Size = UDim2.new(1, 0, 0, 28),
-                    BackgroundTransparency = 1,
-                    Font = Enum.Font.Gotham,
-                    Text = "Tidak ada jenis pet cocok.",
-                    TextSize = 11,
-                    TextColor3 = THEME.TextSecondary,
-                    Parent = spScroll,
-                })
-            end
-        end
-        spRefreshBtn.MouseButton1Click:Connect(renderSpecies)
-        spClearBtn.MouseButton1Click:Connect(function()
-            table.clear(Tcfg.Rules)
-            saveConfig()
-            renderSpecies()
-            renderRuleCards()
-        end)
-        spSearch:GetPropertyChangedSignal("Text"):Connect(renderSpecies)
 
         refreshTradeButtons = function()
             local uf = Tcfg.AutoUnfavorite == true
@@ -8293,10 +8258,12 @@ do local _ = (function()
             refreshTradeButtons()
             renderRuleCards()
         end
-        miscRenderers["Pick Pet"] = renderSpecies
 
         Trt.DisconnectAll = disconnectTradeConns
-        switchMiscTab(Trt.CurrentSubTab or "Auto Trade")
+        if not miscSubFrames[Trt.CurrentSubTab] then
+            Trt.CurrentSubTab = "Auto Trade"
+        end
+        switchMiscTab(Trt.CurrentSubTab)
     end
 
     -- Card 4: Quick Actions & Script Control (inside Server tab)
